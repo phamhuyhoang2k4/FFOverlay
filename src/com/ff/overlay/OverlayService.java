@@ -10,19 +10,16 @@ import android.os.Build;
 import android.os.IBinder;
 import android.view.Gravity;
 import android.view.WindowManager;
+import java.io.InputStream;
 import java.net.DatagramPacket;
 import java.net.DatagramSocket;
 import java.net.InetSocketAddress;
 import java.net.SocketTimeoutException;
-import java.nio.charset.StandardCharsets;
-import java.util.ArrayList;
-import java.util.List;
 
 public class OverlayService extends Service {
     private static final String CHANNEL_ID = "ff_overlay_channel";
     private static final int UDP_PORT = 27015;
 
-    // Dung chung 1 phien su de tu dong cho game mo va tranh thong bao root lap lai
     private static final String STOP_CMD =
             "kill $(cat /data/local/tmp/ff_loop.pid 2>/dev/null) 2>/dev/null; "
             + "rm -f /data/local/tmp/ff_loop.pid; "
@@ -74,7 +71,9 @@ public class OverlayService extends Service {
         }
 
         if (windowManager != null) {
-            windowManager.addView(overlayView, params);
+            try {
+                windowManager.addView(overlayView, params);
+            } catch (Throwable ignored) {}
         }
 
         running = true;
@@ -86,30 +85,41 @@ public class OverlayService extends Service {
     }
 
     private void startNativeReader() {
+        byte[] drain = new byte[256];
         try {
-            readerProcess = new ProcessBuilder("su", "-c", START_CMD).start();
-            readerProcess.waitFor();
-        } catch (Exception ignored) {
+            ProcessBuilder pb = new ProcessBuilder("su", "-c", START_CMD);
+            pb.redirectErrorStream(true);
+            Process p = pb.start();
+            readerProcess = p;
+            // Xa sach luong stdout/stderr cua su de tranh treo pipe
+            InputStream in = p.getInputStream();
+            while (running && in.read(drain) != -1) {
+                // Bo qua du lieu
+            }
+            p.waitFor();
+        } catch (Throwable ignored) {
         }
     }
 
     private void startForegroundCompat() {
-        NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
-        if (nm != null) {
-            NotificationChannel ch = new NotificationChannel(
-                    CHANNEL_ID, "FFOverlay Service", NotificationManager.IMPORTANCE_LOW);
-            nm.createNotificationChannel(ch);
-        }
-        Notification notif = new Notification.Builder(this, CHANNEL_ID)
-                .setContentTitle("FFOverlay dang chay")
-                .setContentText("Dang chay ff_reader & lang nghe UDP:" + UDP_PORT)
-                .setSmallIcon(android.R.drawable.ic_dialog_info)
-                .build();
-        startForeground(1, notif);
+        try {
+            NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+            if (nm != null) {
+                NotificationChannel ch = new NotificationChannel(
+                        CHANNEL_ID, "FFOverlay Service", NotificationManager.IMPORTANCE_LOW);
+                nm.createNotificationChannel(ch);
+            }
+            Notification notif = new Notification.Builder(this, CHANNEL_ID)
+                    .setContentTitle("FFOverlay dang chay")
+                    .setContentText("Che do sieu nhe | UDP:" + UDP_PORT)
+                    .setSmallIcon(android.R.drawable.ic_dialog_info)
+                    .build();
+            startForeground(1, notif);
+        } catch (Throwable ignored) {}
     }
 
     private void udpLoop() {
-        byte[] buf = new byte[4096];
+        byte[] buf = new byte[2048];
         try {
             socket = new DatagramSocket(null);
             socket.setReuseAddress(true);
@@ -120,15 +130,14 @@ public class OverlayService extends Service {
             while (running) {
                 try {
                     socket.receive(pkt);
-                    String payload = new String(pkt.getData(), 0, pkt.getLength(), StandardCharsets.UTF_8);
-                    parseAndApply(payload);
+                    parseAndCommitZeroAlloc(buf, pkt.getLength());
                 } catch (SocketTimeoutException ignored) {
                     if (overlayView != null) overlayView.clearIfStale();
-                } catch (Exception ignored) {
+                } catch (Throwable ignored) {
                     if (!running) break;
                 }
             }
-        } catch (Exception ignored) {
+        } catch (Throwable ignored) {
         } finally {
             if (socket != null && !socket.isClosed()) {
                 socket.close();
@@ -136,50 +145,95 @@ public class OverlayService extends Service {
         }
     }
 
-    private void parseAndApply(String payload) {
-        String[] lines = payload.split("\n");
+    // Giai ma truc tiep tu mang byte[] -> khong tao String/ArrayList/Object moi
+    private void parseAndCommitZeroAlloc(byte[] data, int len) {
+        OverlayView view = this.overlayView;
+        if (view == null || len <= 0) return;
+
+        OverlayView.Target[] out = view.getWriteBuffer();
         float srcW = 1520f;
         float srcH = 720f;
-        long frameId = 0L;
-        List<OverlayView.Target> list = new ArrayList<>();
+        int count = 0;
 
-        for (String line : lines) {
-            if (line.startsWith("F,")) {
-                String[] h = line.split(",");
-                if (h.length >= 5) {
-                    try {
-                        srcW = Float.parseFloat(h[1]);
-                        srcH = Float.parseFloat(h[2]);
-                        frameId = Long.parseLong(h[4].trim());
-                    } catch (Exception ignored) {}
-                }
-            } else if (line.startsWith("T,")) {
-                String[] p = line.split(",", 9);
-                if (p.length >= 9) {
-                    try {
-                        OverlayView.Target t = new OverlayView.Target();
-                        t.headX  = Float.parseFloat(p[1]);
-                        t.headY  = Float.parseFloat(p[2]);
-                        t.feetY  = Float.parseFloat(p[3]);
-                        t.boxH   = Float.parseFloat(p[4]);
-                        t.dist   = Float.parseFloat(p[5]);
-                        t.isAlly = Integer.parseInt(p[6]);
-                        t.isBot  = Integer.parseInt(p[7]);
-                        t.nick   = p[8].trim();
-                        list.add(t);
-                    } catch (Exception ignored) {}
+        int pos = 0;
+        while (pos < len) {
+            int lineEnd = pos;
+            while (lineEnd < len && data[lineEnd] != '\n') lineEnd++;
+
+            int lineLen = lineEnd - pos;
+            if (lineLen >= 3 && data[pos + 1] == ',') {
+                byte tag = data[pos];
+                if (tag == 'F') {
+                    int p1 = findComma(data, pos + 2, lineEnd);
+                    int p2 = findComma(data, p1 + 1, lineEnd);
+                    if (p1 < lineEnd && p2 <= lineEnd) {
+                        float w = parseFloatFast(data, pos + 2, p1);
+                        float h = parseFloatFast(data, p1 + 1, p2);
+                        if (w > 100f && h > 100f) {
+                            srcW = w;
+                            srcH = h;
+                        }
+                    }
+                } else if (tag == 'T' && count < OverlayView.MAX_TARGETS) {
+                    // Dinh dang: T,hx,hy,fy,dist,bot
+                    int c1 = findComma(data, pos + 2, lineEnd);
+                    int c2 = findComma(data, c1 + 1, lineEnd);
+                    int c3 = findComma(data, c2 + 1, lineEnd);
+                    int c4 = findComma(data, c3 + 1, lineEnd);
+                    if (c4 < lineEnd) {
+                        OverlayView.Target t = out[count++];
+                        t.headX = parseFloatFast(data, pos + 2, c1);
+                        t.headY = parseFloatFast(data, c1 + 1, c2);
+                        t.feetY = parseFloatFast(data, c2 + 1, c3);
+                        t.dist  = (int) (parseFloatFast(data, c3 + 1, c4) + 0.5f);
+                        t.isBot = (int) parseFloatFast(data, c4 + 1, lineEnd);
+                    }
                 }
             }
+            pos = lineEnd + 1;
         }
 
-        if (overlayView != null) {
-            overlayView.updateFrame(srcW, srcH, frameId, list);
+        view.commitWriteBuffer(srcW, srcH, count);
+    }
+
+    private static int findComma(byte[] b, int start, int end) {
+        int i = start;
+        while (i < end && b[i] != ',') i++;
+        return i;
+    }
+
+    private static float parseFloatFast(byte[] b, int start, int end) {
+        int i = start;
+        while (i < end && (b[i] == ' ' || b[i] == '\r')) i++;
+        if (i >= end) return 0f;
+
+        boolean neg = false;
+        if (b[i] == '-') {
+            neg = true;
+            i++;
         }
+
+        float val = 0f;
+        while (i < end && b[i] >= '0' && b[i] <= '9') {
+            val = val * 10f + (b[i] - '0');
+            i++;
+        }
+        if (i < end && b[i] == '.') {
+            i++;
+            float scale = 0.1f;
+            while (i < end && b[i] >= '0' && b[i] <= '9') {
+                val += (b[i] - '0') * scale;
+                scale *= 0.1f;
+                i++;
+            }
+        }
+        return neg ? -val : val;
     }
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        return START_NOT_STICKY;
+        // Tu khoi dong lai neu Android don RAM khi choi game nang
+        return START_STICKY;
     }
 
     @Override
@@ -196,7 +250,7 @@ public class OverlayService extends Service {
         new Thread(() -> {
             try {
                 new ProcessBuilder("su", "-c", STOP_CMD).start().waitFor();
-            } catch (Exception ignored) {}
+            } catch (Throwable ignored) {}
         }, "ff-reader-stopper").start();
 
         if (overlayView != null) {
@@ -204,7 +258,7 @@ public class OverlayService extends Service {
             if (windowManager != null) {
                 try {
                     windowManager.removeView(overlayView);
-                } catch (Exception ignored) {}
+                } catch (Throwable ignored) {}
             }
             overlayView = null;
         }
