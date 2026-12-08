@@ -3,7 +3,8 @@ on:
   workflow_dispatch:
   push:
     paths:
-      - 'overlay/**'
+      - 'AndroidManifest.xml'
+      - 'src/**'
       - '.github/workflows/build_overlay.yml'
 jobs:
   build:
@@ -20,13 +21,13 @@ jobs:
           mkdir -p build/classes build/dex
           "$BUILD_TOOLS/aapt2" link \
             -I "$ANDROID_JAR" \
-            --manifest overlay/AndroidManifest.xml \
+            --manifest AndroidManifest.xml \
             -o build/unsigned.apk
 
           javac -source 1.8 -target 1.8 -encoding UTF-8 \
             -classpath "$ANDROID_JAR" \
             -d build/classes \
-            overlay/src/com/ff/overlay/*.java
+            src/com/ff/overlay/*.java
 
           "$BUILD_TOOLS/d8" \
             --min-api 26 \
