@@ -12,6 +12,8 @@ import android.widget.Toast;
 
 public class MainActivity extends Activity {
     private TextView tvStatus;
+    private Button btnToggleLines;
+    private Button btnToggleNames;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -23,7 +25,7 @@ public class MainActivity extends Activity {
 
         tvStatus = new TextView(this);
         tvStatus.setTextSize(16f);
-        tvStatus.setPadding(0, 0, 0, 32);
+        tvStatus.setPadding(0, 0, 0, 24);
         root.addView(tvStatus);
 
         Button btnPerm = new Button(this);
@@ -57,10 +59,32 @@ public class MainActivity extends Activity {
         });
         root.addView(btnStop);
 
-        // Nut can chinh nhanh Offset X/Y neu man hinh bi lech do tai tho / thanh trang thai
+        // Hang nut bat/tat nhanh duong dan huong va ten
+        LinearLayout rowToggle = new LinearLayout(this);
+        rowToggle.setOrientation(LinearLayout.HORIZONTAL);
+        rowToggle.setPadding(0, 24, 0, 8);
+
+        btnToggleLines = new Button(this);
+        btnToggleLines.setOnClickListener(v -> {
+            OverlayView.showLines = !OverlayView.showLines;
+            OverlayView.refreshActive();
+            updateStatus();
+        });
+        rowToggle.addView(btnToggleLines);
+
+        btnToggleNames = new Button(this);
+        btnToggleNames.setOnClickListener(v -> {
+            OverlayView.showNames = !OverlayView.showNames;
+            OverlayView.refreshActive();
+            updateStatus();
+        });
+        rowToggle.addView(btnToggleNames);
+        root.addView(rowToggle);
+
+        // Hang nut can chinh Offset X/Y
         LinearLayout rowX = new LinearLayout(this);
         rowX.setOrientation(LinearLayout.HORIZONTAL);
-        rowX.setPadding(0, 32, 0, 8);
+        rowX.setPadding(0, 16, 0, 8);
         rowX.addView(makeAdjustBtn("X -5", () -> OverlayView.offsetX -= 5f));
         rowX.addView(makeAdjustBtn("X +5", () -> OverlayView.offsetX += 5f));
         rowX.addView(makeAdjustBtn("Reset", () -> {
@@ -101,6 +125,8 @@ public class MainActivity extends Activity {
         tvStatus.setText("Quyen Overlay: " + (ok ? "DA CAP" : "CHUA CAP")
                 + "\nOffset can chinh: X=" + (int) OverlayView.offsetX
                 + ", Y=" + (int) OverlayView.offsetY
-                + "\nCong UDP: 127.0.0.1:27015");
+                + "\nMau sac: Do <35m | Cam 35-100m | Xanh lo >100m");
+        btnToggleLines.setText("Duong ke: " + (OverlayView.showLines ? "BAT" : "TAT"));
+        btnToggleNames.setText("Ten: " + (OverlayView.showNames ? "BAT" : "TAT"));
     }
 }
