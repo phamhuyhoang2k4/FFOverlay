@@ -12,8 +12,7 @@ import android.widget.Toast;
 
 public class MainActivity extends Activity {
     private TextView tvStatus;
-    private Button btnToggleLines;
-    private Button btnToggleNames;
+    private Button btnStyle;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -21,24 +20,22 @@ public class MainActivity extends Activity {
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(48, 64, 48, 48);
+        root.setPadding(48, 56, 48, 48);
 
         tvStatus = new TextView(this);
-        tvStatus.setTextSize(16f);
-        tvStatus.setPadding(0, 0, 0, 24);
+        tvStatus.setTextSize(15f);
+        tvStatus.setPadding(0, 0, 0, 20);
         root.addView(tvStatus);
 
         Button btnPerm = new Button(this);
-        btnPerm.setText("1. Cap quyen hien thi tren ung dung khac");
-        btnPerm.setOnClickListener(v -> {
-            Intent intent = new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                    Uri.parse("package:" + getPackageName()));
-            startActivity(intent);
-        });
+        btnPerm.setText("1. Cap quyen Overlay");
+        btnPerm.setOnClickListener(v -> startActivity(
+                new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                        Uri.parse("package:" + getPackageName()))));
         root.addView(btnPerm);
 
         Button btnStart = new Button(this);
-        btnStart.setText("2. Bat Overlay (UDP 27015)");
+        btnStart.setText("2. Bat Overlay (On dinh)");
         btnStart.setOnClickListener(v -> {
             if (!Settings.canDrawOverlays(this)) {
                 Toast.makeText(this, "Hay cap quyen Overlay truoc!", Toast.LENGTH_SHORT).show();
@@ -59,32 +56,26 @@ public class MainActivity extends Activity {
         });
         root.addView(btnStop);
 
-        // Hang nut bat/tat nhanh duong dan huong va ten
-        LinearLayout rowToggle = new LinearLayout(this);
-        rowToggle.setOrientation(LinearLayout.HORIZONTAL);
-        rowToggle.setPadding(0, 24, 0, 8);
-
-        btnToggleLines = new Button(this);
-        btnToggleLines.setOnClickListener(v -> {
-            OverlayView.showLines = !OverlayView.showLines;
+        btnStyle = new Button(this);
+        btnStyle.setOnClickListener(v -> {
+            OverlayView.minimalMode = !OverlayView.minimalMode;
             OverlayView.refreshActive();
             updateStatus();
         });
-        rowToggle.addView(btnToggleLines);
+        root.addView(btnStyle);
 
-        btnToggleNames = new Button(this);
-        btnToggleNames.setOnClickListener(v -> {
-            OverlayView.showNames = !OverlayView.showNames;
-            OverlayView.refreshActive();
-            updateStatus();
+        Button btnBattery = new Button(this);
+        btnBattery.setText("Mo cai dat Pin (Chon Khong han che cho FFOverlay)");
+        btnBattery.setOnClickListener(v -> {
+            try {
+                startActivity(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));
+            } catch (Throwable ignored) {}
         });
-        rowToggle.addView(btnToggleNames);
-        root.addView(rowToggle);
+        root.addView(btnBattery);
 
-        // Hang nut can chinh Offset X/Y
         LinearLayout rowX = new LinearLayout(this);
         rowX.setOrientation(LinearLayout.HORIZONTAL);
-        rowX.setPadding(0, 16, 0, 8);
+        rowX.setPadding(0, 20, 0, 8);
         rowX.addView(makeAdjustBtn("X -5", () -> OverlayView.offsetX -= 5f));
         rowX.addView(makeAdjustBtn("X +5", () -> OverlayView.offsetX += 5f));
         rowX.addView(makeAdjustBtn("Reset", () -> {
@@ -123,10 +114,8 @@ public class MainActivity extends Activity {
     private void updateStatus() {
         boolean ok = Settings.canDrawOverlays(this);
         tvStatus.setText("Quyen Overlay: " + (ok ? "DA CAP" : "CHUA CAP")
-                + "\nOffset can chinh: X=" + (int) OverlayView.offsetX
-                + ", Y=" + (int) OverlayView.offsetY
-                + "\nMau sac: Do <35m | Cam 35-100m | Xanh lo >100m");
-        btnToggleLines.setText("Duong ke: " + (OverlayView.showLines ? "BAT" : "TAT"));
-        btnToggleNames.setText("Ten: " + (OverlayView.showNames ? "BAT" : "TAT"));
+                + "\nOffset: X=" + (int) OverlayView.offsetX + ", Y=" + (int) OverlayView.offsetY
+                + "\nDong doi: DA TAT | Toi da: 12 muc tieu");
+        btnStyle.setText("Kieu ve: " + (OverlayView.minimalMode ? "SIEU NHE (Cham+Gach)" : "KHUNG MANH"));
     }
 }
