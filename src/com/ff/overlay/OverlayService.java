@@ -13,12 +13,16 @@ import android.view.WindowManager;
 import java.io.InputStream;
 import java.net.DatagramPacket;
 import java.net.DatagramSocket;
+import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.SocketTimeoutException;
+import java.nio.charset.StandardCharsets;
+import java.util.Locale;
 
 public class OverlayService extends Service {
     private static final String CHANNEL_ID = "ff_overlay_channel";
-    private static final int UDP_PORT = 27015;
+    private static final int UDP_DATA_P = 27015;
+    private static final int UDP_CTRL_P = 27016;
 
     private static final String STOP_CMD =
             "kill $(cat /data/local/tmp/ff_loop.pid 2>/dev/null) 2>/dev/null; "
@@ -43,6 +47,29 @@ public class OverlayService extends Service {
     private Thread udpThread;
     private Thread readerThread;
     private volatile Process readerProcess;
+
+    public static void sendConfigToReader() {
+        sendConfigDelayed(0L);
+    }
+
+    private static void sendConfigDelayed(final long delayMs) {
+        final String msg = String.format(Locale.US, "CFG,%d,%.0f,%.2f,%.2f,%.0f,%.0f",
+                OverlayView.aimEnabled ? 1 : 0,
+                OverlayView.bodyPad,
+                OverlayView.aimGain,
+                OverlayView.aimY,
+                OverlayView.fireX,
+                OverlayView.fireY);
+        new Thread(() -> {
+            try {
+                if (delayMs > 0L) Thread.sleep(delayMs);
+                try (DatagramSocket s = new DatagramSocket()) {
+                    byte[] b = msg.getBytes(StandardCharsets.UTF_8);
+                    s.send(new DatagramPacket(b, b.length, InetAddress.getByName("127.0.0.1"), UDP_CTRL_P));
+                }
+            } catch (Throwable ignored) {}
+        }, "ff-cfg-sender").start();
+    }
 
     @Override
     public void onCreate() {
@@ -82,6 +109,9 @@ public class OverlayService extends Service {
 
         readerThread = new Thread(this::startNativeReader, "ff-reader-launcher");
         readerThread.start();
+
+        // Gui dong bo cau hinh sau 2.5s de dam bao ff_reader da mo xong cong 27016
+        sendConfigDelayed(2500L);
     }
 
     private void startNativeReader() {
@@ -91,10 +121,8 @@ public class OverlayService extends Service {
             pb.redirectErrorStream(true);
             Process p = pb.start();
             readerProcess = p;
-            // Xa sach luong stdout/stderr cua su de tranh treo pipe
             InputStream in = p.getInputStream();
             while (running && in.read(drain) != -1) {
-                // Bo qua du lieu
             }
             p.waitFor();
         } catch (Throwable ignored) {
@@ -111,7 +139,7 @@ public class OverlayService extends Service {
             }
             Notification notif = new Notification.Builder(this, CHANNEL_ID)
                     .setContentTitle("FFOverlay dang chay")
-                    .setContentText("Che do sieu nhe | UDP:" + UDP_PORT)
+                    .setContentText("ESP + Vuot dau theo than | UDP:" + UDP_DATA_P)
                     .setSmallIcon(android.R.drawable.ic_dialog_info)
                     .build();
             startForeground(1, notif);
@@ -123,7 +151,7 @@ public class OverlayService extends Service {
         try {
             socket = new DatagramSocket(null);
             socket.setReuseAddress(true);
-            socket.bind(new InetSocketAddress("127.0.0.1", UDP_PORT));
+            socket.bind(new InetSocketAddress("127.0.0.1", UDP_DATA_P));
             socket.setSoTimeout(300);
 
             DatagramPacket pkt = new DatagramPacket(buf, buf.length);
@@ -145,7 +173,6 @@ public class OverlayService extends Service {
         }
     }
 
-    // Giai ma truc tiep tu mang byte[] -> khong tao String/ArrayList/Object moi
     private void parseAndCommitZeroAlloc(byte[] data, int len) {
         OverlayView view = this.overlayView;
         if (view == null || len <= 0) return;
@@ -154,6 +181,7 @@ public class OverlayService extends Service {
         float srcW = 1520f;
         float srcH = 720f;
         int count = 0;
+        boolean locking = false;
 
         int pos = 0;
         while (pos < len) {
@@ -166,6 +194,7 @@ public class OverlayService extends Service {
                 if (tag == 'F') {
                     int p1 = findComma(data, pos + 2, lineEnd);
                     int p2 = findComma(data, p1 + 1, lineEnd);
+                    int p3 = findComma(data, p2 + 1, lineEnd);
                     if (p1 < lineEnd && p2 <= lineEnd) {
                         float w = parseFloatFast(data, pos + 2, p1);
                         float h = parseFloatFast(data, p1 + 1, p2);
@@ -173,9 +202,11 @@ public class OverlayService extends Service {
                             srcW = w;
                             srcH = h;
                         }
+                        if (p3 < lineEnd) {
+                            locking = parseFloatFast(data, p3 + 1, lineEnd) > 0.5f;
+                        }
                     }
                 } else if (tag == 'T' && count < OverlayView.MAX_TARGETS) {
-                    // Dinh dang: T,hx,hy,fy,dist,bot
                     int c1 = findComma(data, pos + 2, lineEnd);
                     int c2 = findComma(data, c1 + 1, lineEnd);
                     int c3 = findComma(data, c2 + 1, lineEnd);
@@ -193,7 +224,7 @@ public class OverlayService extends Service {
             pos = lineEnd + 1;
         }
 
-        view.commitWriteBuffer(srcW, srcH, count);
+        view.commitWriteBuffer(srcW, srcH, count, locking);
     }
 
     private static int findComma(byte[] b, int start, int end) {
@@ -232,7 +263,6 @@ public class OverlayService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        // Tu khoi dong lai neu Android don RAM khi choi game nang
         return START_STICKY;
     }
 
