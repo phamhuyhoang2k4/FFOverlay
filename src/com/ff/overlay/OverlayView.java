@@ -16,8 +16,8 @@ public class OverlayView extends View {
     public static volatile float bodyPad = 12f;
     public static volatile float aimGain = 0.32f;
     public static volatile float aimY = 0.06f;
-    public static volatile float fireX = 1006f;
-    public static volatile float fireY = 406f;
+    public static volatile float fireX = 1251f;
+    public static volatile float fireY = 506f;
     private static volatile OverlayView activeInstance = null;
 
     public static final class Target {
