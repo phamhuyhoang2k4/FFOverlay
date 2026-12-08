@@ -1,0 +1,58 @@
+name: Build FFOverlay APK
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'overlay/**'
+      - '.github/workflows/build_overlay.yml'
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile and Sign FFOverlay.apk
+        run: |
+          set -euo pipefail
+          SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          BUILD_TOOLS="$(ls -d "$SDK/build-tools/"* | sort -V | tail -n 1)"
+          ANDROID_JAR="$(ls -d "$SDK/platforms/android-"*/android.jar | sort -V | tail -n 1)"
+
+          mkdir -p build/classes build/dex
+          "$BUILD_TOOLS/aapt2" link \
+            -I "$ANDROID_JAR" \
+            --manifest overlay/AndroidManifest.xml \
+            -o build/unsigned.apk
+
+          javac -source 1.8 -target 1.8 -encoding UTF-8 \
+            -classpath "$ANDROID_JAR" \
+            -d build/classes \
+            overlay/src/com/ff/overlay/*.java
+
+          "$BUILD_TOOLS/d8" \
+            --min-api 26 \
+            --lib "$ANDROID_JAR" \
+            --output build/dex \
+            $(find build/classes -name '*.class')
+
+          (cd build/dex && zip -q -u ../unsigned.apk classes.dex)
+          "$BUILD_TOOLS/zipalign" -f -p 4 build/unsigned.apk build/aligned.apk
+
+          keytool -genkeypair -v \
+            -keystore build/debug.keystore \
+            -alias debug \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -storepass android -keypass android \
+            -dname "CN=FFOverlay, OU=Dev, O=Local, L=VN, S=VN, C=VN"
+
+          "$BUILD_TOOLS/apksigner" sign \
+            --ks build/debug.keystore \
+            --ks-pass pass:android \
+            --key-pass pass:android \
+            --out FFOverlay.apk \
+            build/aligned.apk
+
+          ls -lh FFOverlay.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FFOverlay_apk
+          path: FFOverlay.apk
