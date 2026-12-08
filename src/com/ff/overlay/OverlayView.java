@@ -7,12 +7,17 @@ import android.view.View;
 
 public class OverlayView extends View {
     public static final int MAX_TARGETS = 16;
-    private static final long MIN_DRAW_MS = 33L; // Gioi han toi da ~30 FPS
+    private static final long MIN_DRAW_MS = 33L;
 
     public static volatile float offsetX = 0f;
     public static volatile float offsetY = 0f;
-    // true = chi ve cham dau + gach doc manh + so met (sieu nhe); false = ve khung manh
     public static volatile boolean minimalMode = true;
+    public static volatile boolean aimEnabled = true;
+    public static volatile float bodyPad = 12f;
+    public static volatile float aimGain = 0.32f;
+    public static volatile float aimY = 0.06f;
+    public static volatile float fireX = 1006f;
+    public static volatile float fireY = 406f;
     private static volatile OverlayView activeInstance = null;
 
     public static final class Target {
@@ -23,7 +28,6 @@ public class OverlayView extends View {
         public int isBot;
     }
 
-    // Bang chuoi khoang cach tao san 1 lan duy nhat -> 0 cap phat String trong onDraw
     private static final String[] DIST_LABELS = new String[501];
     static {
         for (int i = 0; i < DIST_LABELS.length; i++) {
@@ -31,11 +35,11 @@ public class OverlayView extends View {
         }
     }
 
-    // 2 bo dem xoay vong (double buffer) de khong bao gio tao mang moi khi nhan UDP
     private final Target[] buf0 = new Target[MAX_TARGETS];
     private final Target[] buf1 = new Target[MAX_TARGETS];
     private volatile int activeBuf = 0;
     private volatile int activeCount = 0;
+    private volatile boolean aimLocking = false;
     private volatile float srcW = 1520f;
     private volatile float srcH = 720f;
     private volatile long lastPacketMs = 0L;
@@ -60,11 +64,9 @@ public class OverlayView extends View {
         textPaint.setTextSize(18f);
         textPaint.setFakeBoldText(true);
 
-        centerPaint.setColor(0x9900FFFF);
         centerPaint.setStyle(Paint.Style.STROKE);
-        centerPaint.setStrokeWidth(1.5f);
+        centerPaint.setStrokeWidth(1.8f);
 
-        hudPaint.setColor(0xCC00FF66);
         hudPaint.setTextSize(17f);
     }
 
@@ -81,10 +83,11 @@ public class OverlayView extends View {
         return (activeBuf == 0) ? buf1 : buf0;
     }
 
-    public void commitWriteBuffer(float w, float h, int count) {
+    public void commitWriteBuffer(float w, float h, int count, boolean locking) {
         this.srcW = w;
         this.srcH = h;
         this.activeCount = (count > MAX_TARGETS) ? MAX_TARGETS : Math.max(0, count);
+        this.aimLocking = locking;
         this.activeBuf = (activeBuf == 0) ? 1 : 0;
 
         long now = System.currentTimeMillis();
@@ -97,8 +100,9 @@ public class OverlayView extends View {
 
     public void clearIfStale() {
         if (lastPacketMs > 0 && (System.currentTimeMillis() - lastPacketMs) > 600) {
-            if (activeCount != 0) {
+            if (activeCount != 0 || aimLocking) {
                 activeCount = 0;
+                aimLocking = false;
                 postInvalidate();
             }
         }
@@ -114,8 +118,13 @@ public class OverlayView extends View {
             boolean live = (lastPacketMs > 0) && ((System.currentTimeMillis() - lastPacketMs) <= 600);
             int count = live ? activeCount : 0;
 
-            canvas.drawText(live ? "LIVE" : "WAIT", 24f, 28f, hudPaint);
-            canvas.drawCircle(vw * 0.5f, vh * 0.5f, 3.5f, centerPaint);
+            String tag = !live ? "WAIT" : (aimEnabled ? (aimLocking ? "LIVE|DRAG" : "LIVE|BODY") : "LIVE|ESP");
+            hudPaint.setColor(!live ? 0xCCFF9F0A : (aimLocking ? 0xFFFF3B30 : 0xCC00FF66));
+            canvas.drawText(tag, 24f, 28f, hudPaint);
+
+            // Cham tam nho: xanh ngoc khi binh thuong, do sang khi dang vuot len dau
+            centerPaint.setColor(aimLocking ? 0xFFFF3B30 : 0x9900FFFF);
+            canvas.drawCircle(vw * 0.5f, vh * 0.5f, aimLocking ? 5f : 3.5f, centerPaint);
 
             if (count <= 0) return;
 
@@ -137,12 +146,10 @@ public class OverlayView extends View {
 
                 drawPaint.setColor(color);
                 if (minimal) {
-                    // Sieu nhe: 1 cham dau + 1 gach doc ngan theo truc than
                     drawPaint.setStyle(Paint.Style.FILL);
                     canvas.drawCircle(hx, hy, 3.5f, drawPaint);
                     canvas.drawLine(hx, hy + 4f, hx, fy, drawPaint);
                 } else {
-                    // Khung manh 1 lenh drawRect duy nhat
                     float halfW = bh * 0.24f;
                     drawPaint.setStyle(Paint.Style.STROKE);
                     canvas.drawRect(hx - halfW, hy, hx + halfW, fy, drawPaint);
