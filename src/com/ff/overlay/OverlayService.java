@@ -22,11 +22,30 @@ public class OverlayService extends Service {
     private static final String CHANNEL_ID = "ff_overlay_channel";
     private static final int UDP_PORT = 27015;
 
+    // Dung chung 1 phien su de tu dong cho game mo va tranh thong bao root lap lai
+    private static final String STOP_CMD =
+            "kill $(cat /data/local/tmp/ff_loop.pid 2>/dev/null) 2>/dev/null; "
+            + "rm -f /data/local/tmp/ff_loop.pid; "
+            + "killall ff_reader 2>/dev/null; "
+            + "pkill -f /data/local/tmp/ff_reader 2>/dev/null";
+
+    private static final String START_CMD =
+            STOP_CMD + "; "
+            + "echo $$ > /data/local/tmp/ff_loop.pid; "
+            + "while true; do "
+            + "  if pidof com.dts.freefireth >/dev/null 2>&1; then "
+            + "    /data/local/tmp/ff_reader >/dev/null 2>&1; "
+            + "  fi; "
+            + "  sleep 2; "
+            + "done";
+
     private WindowManager windowManager;
     private OverlayView overlayView;
     private volatile boolean running = false;
     private DatagramSocket socket;
     private Thread udpThread;
+    private Thread readerThread;
+    private volatile Process readerProcess;
 
     @Override
     public void onCreate() {
@@ -61,6 +80,17 @@ public class OverlayService extends Service {
         running = true;
         udpThread = new Thread(this::udpLoop, "ff-udp-receiver");
         udpThread.start();
+
+        readerThread = new Thread(this::startNativeReader, "ff-reader-launcher");
+        readerThread.start();
+    }
+
+    private void startNativeReader() {
+        try {
+            readerProcess = new ProcessBuilder("su", "-c", START_CMD).start();
+            readerProcess.waitFor();
+        } catch (Exception ignored) {
+        }
     }
 
     private void startForegroundCompat() {
@@ -72,7 +102,7 @@ public class OverlayService extends Service {
         }
         Notification notif = new Notification.Builder(this, CHANNEL_ID)
                 .setContentTitle("FFOverlay dang chay")
-                .setContentText("Dang lang nghe UDP 127.0.0.1:" + UDP_PORT)
+                .setContentText("Dang chay ff_reader & lang nghe UDP:" + UDP_PORT)
                 .setSmallIcon(android.R.drawable.ic_dialog_info)
                 .build();
         startForeground(1, notif);
@@ -156,6 +186,19 @@ public class OverlayService extends Service {
     public void onDestroy() {
         running = false;
         if (socket != null) socket.close();
+
+        Process proc = readerProcess;
+        readerProcess = null;
+        if (proc != null) {
+            proc.destroyForcibly();
+        }
+
+        new Thread(() -> {
+            try {
+                new ProcessBuilder("su", "-c", STOP_CMD).start().waitFor();
+            } catch (Exception ignored) {}
+        }, "ff-reader-stopper").start();
+
         if (overlayView != null) {
             overlayView.detachInstance();
             if (windowManager != null) {
