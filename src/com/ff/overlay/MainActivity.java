@@ -7,22 +7,25 @@ import android.os.Bundle;
 import android.provider.Settings;
 import android.widget.Button;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
 public class MainActivity extends Activity {
     private TextView tvStatus;
-    private Button btnAimToggle;
-    private Button btnAimSpot;
     private Button btnStyle;
+    private Button btnAimSpot;
+    private String currentModeText = "DA TAT";
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
+        ScrollView scroll = new ScrollView(this);
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(48, 52, 48, 48);
+        root.setPadding(44, 48, 44, 48);
+        scroll.addView(root);
 
         tvStatus = new TextView(this);
         tvStatus.setTextSize(15f);
@@ -36,72 +39,28 @@ public class MainActivity extends Activity {
                         Uri.parse("package:" + getPackageName()))));
         root.addView(btnPerm);
 
-        Button btnStart = new Button(this);
-        btnStart.setText("2. Bat Overlay + Vuot dau");
-        btnStart.setOnClickListener(v -> {
-            if (!Settings.canDrawOverlays(this)) {
-                Toast.makeText(this, "Hay cap quyen Overlay truoc!", Toast.LENGTH_SHORT).show();
-                return;
-            }
-            startForegroundService(new Intent(this, OverlayService.class));
-            OverlayService.sendConfigToReader();
-            Toast.makeText(this, "Da bat FFOverlay", Toast.LENGTH_SHORT).show();
-            updateStatus();
-        });
-        root.addView(btnStart);
+        // Nut chinh: CHI DINH VI (khong khoi tao /dev/uinput, khong keo tam)
+        Button btnEspOnly = new Button(this);
+        btnEspOnly.setText("2. Bat CHI DINH VI (Khong keo tam)");
+        btnEspOnly.setOnClickListener(v -> startMode(true));
+        root.addView(btnEspOnly);
+
+        // Nut phu: Neu muon thu nghiem lai ghim tam
+        Button btnEspAim = new Button(this);
+        btnEspAim.setText("3. Bat Dinh vi + Ghim tam (Thu nghiem)");
+        btnEspAim.setOnClickListener(v -> startMode(false));
+        root.addView(btnEspAim);
 
         Button btnStop = new Button(this);
-        btnStop.setText("3. Tat Overlay");
+        btnStop.setText("4. Tat tat ca");
         btnStop.setOnClickListener(v -> {
             stopService(new Intent(this, OverlayService.class));
+            OverlayView.aimEnabled = false;
+            currentModeText = "DA TAT";
             Toast.makeText(this, "Da tat FFOverlay", Toast.LENGTH_SHORT).show();
             updateStatus();
         });
         root.addView(btnStop);
-
-        // Hang dieu khien vuot dau
-        LinearLayout rowAim = new LinearLayout(this);
-        rowAim.setOrientation(LinearLayout.HORIZONTAL);
-        rowAim.setPadding(0, 18, 0, 8);
-
-        btnAimToggle = new Button(this);
-        btnAimToggle.setOnClickListener(v -> {
-            OverlayView.aimEnabled = !OverlayView.aimEnabled;
-            OverlayService.sendConfigToReader();
-            OverlayView.refreshActive();
-            updateStatus();
-        });
-        rowAim.addView(btnAimToggle);
-
-        btnAimSpot = new Button(this);
-        btnAimSpot.setOnClickListener(v -> {
-            OverlayView.aimY = (OverlayView.aimY < 0.12f) ? 0.18f : 0.06f;
-            OverlayService.sendConfigToReader();
-            updateStatus();
-        });
-        rowAim.addView(btnAimSpot);
-        root.addView(rowAim);
-
-        // Hang chinh bien dem quanh than (Pad) & luc vuot (Gain)
-        LinearLayout rowTune = new LinearLayout(this);
-        rowTune.setOrientation(LinearLayout.HORIZONTAL);
-        rowTune.addView(makeAdjustBtn("Bien -4", () -> {
-            OverlayView.bodyPad = Math.max(0f, OverlayView.bodyPad - 4f);
-            OverlayService.sendConfigToReader();
-        }));
-        rowTune.addView(makeAdjustBtn("Bien +4", () -> {
-            OverlayView.bodyPad = Math.min(48f, OverlayView.bodyPad + 4f);
-            OverlayService.sendConfigToReader();
-        }));
-        rowTune.addView(makeAdjustBtn("Luc -0.04", () -> {
-            OverlayView.aimGain = Math.max(0.10f, OverlayView.aimGain - 0.04f);
-            OverlayService.sendConfigToReader();
-        }));
-        rowTune.addView(makeAdjustBtn("Luc +0.04", () -> {
-            OverlayView.aimGain = Math.min(0.65f, OverlayView.aimGain + 0.04f);
-            OverlayService.sendConfigToReader();
-        }));
-        root.addView(rowTune);
 
         btnStyle = new Button(this);
         btnStyle.setOnClickListener(v -> {
@@ -113,7 +72,7 @@ public class MainActivity extends Activity {
 
         LinearLayout rowX = new LinearLayout(this);
         rowX.setOrientation(LinearLayout.HORIZONTAL);
-        rowX.setPadding(0, 14, 0, 6);
+        rowX.setPadding(0, 16, 0, 6);
         rowX.addView(makeAdjustBtn("X -5", () -> OverlayView.offsetX -= 5f));
         rowX.addView(makeAdjustBtn("X +5", () -> OverlayView.offsetX += 5f));
         rowX.addView(makeAdjustBtn("Reset", () -> {
@@ -128,7 +87,54 @@ public class MainActivity extends Activity {
         rowY.addView(makeAdjustBtn("Y +5", () -> OverlayView.offsetY += 5f));
         root.addView(rowY);
 
-        setContentView(root);
+        // Khu vuc tinh chinh rieng cho che do Nut 3 (khong anh huong khi dung Nut 2)
+        TextView tvAimHeader = new TextView(this);
+        tvAimHeader.setText("\n--- Tuy chinh rieng cho che do Nut 3 ---");
+        tvAimHeader.setTextSize(13f);
+        root.addView(tvAimHeader);
+
+        btnAimSpot = new Button(this);
+        btnAimSpot.setOnClickListener(v -> {
+            OverlayView.aimY = (OverlayView.aimY < 0.12f) ? 0.18f : 0.08f;
+            OverlayService.sendConfigToReader();
+            updateStatus();
+        });
+        root.addView(btnAimSpot);
+
+        LinearLayout rowFov = new LinearLayout(this);
+        rowFov.setOrientation(LinearLayout.HORIZONTAL);
+        rowFov.addView(makeAdjustBtn("FOV -20", () -> {
+            OverlayView.aimFov = Math.max(60f, OverlayView.aimFov - 20f);
+            OverlayService.sendConfigToReader();
+        }));
+        rowFov.addView(makeAdjustBtn("FOV +20", () -> {
+            OverlayView.aimFov = Math.min(360f, OverlayView.aimFov + 20f);
+            OverlayService.sendConfigToReader();
+        }));
+        rowFov.addView(makeAdjustBtn("Gain -0.04", () -> {
+            OverlayView.aimGain = Math.max(0.08f, OverlayView.aimGain - 0.04f);
+            OverlayService.sendConfigToReader();
+        }));
+        rowFov.addView(makeAdjustBtn("Gain +0.04", () -> {
+            OverlayView.aimGain = Math.min(0.60f, OverlayView.aimGain + 0.04f);
+            OverlayService.sendConfigToReader();
+        }));
+        root.addView(rowFov);
+
+        setContentView(scroll);
+        updateStatus();
+    }
+
+    private void startMode(boolean espOnly) {
+        if (!Settings.canDrawOverlays(this)) {
+            Toast.makeText(this, "Hay cap quyen Overlay truoc!", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        Intent it = new Intent(this, OverlayService.class);
+        it.putExtra(OverlayService.EXTRA_ESP_ONLY, espOnly);
+        startForegroundService(it);
+        currentModeText = espOnly ? "CHI DINH VI (ESP ONLY)" : "DINH VI + GHIM TAM";
+        Toast.makeText(this, "Da bat: " + currentModeText, Toast.LENGTH_SHORT).show();
         updateStatus();
     }
 
@@ -151,12 +157,12 @@ public class MainActivity extends Activity {
 
     private void updateStatus() {
         boolean ok = Settings.canDrawOverlays(this);
-        tvStatus.setText("Overlay: " + (ok ? "DA CAP" : "CHUA CAP")
-                + " | Nut ban: (" + (int) OverlayView.fireX + "," + (int) OverlayView.fireY + ")"
-                + "\nBien than: " + (int) OverlayView.bodyPad + "px | Luc vuot: " + String.format("%.2f", OverlayView.aimGain)
-                + "\nOffset MH: X=" + (int) OverlayView.offsetX + ", Y=" + (int) OverlayView.offsetY);
-        btnAimToggle.setText("Vuot dau: " + (OverlayView.aimEnabled ? "BAT" : "TAT"));
-        btnAimSpot.setText("Diem: " + (OverlayView.aimY < 0.12f ? "DAU" : "CO-NGUC"));
-        btnStyle.setText("Ve: " + (OverlayView.minimalMode ? "SIEU NHE" : "KHUNG MANH"));
+        tvStatus.setText("Quyen Overlay: " + (ok ? "DA CAP" : "CHUA CAP")
+                + "\nChe do hien tai: " + currentModeText
+                + "\nOffset MH: X=" + (int) OverlayView.offsetX + ", Y=" + (int) OverlayView.offsetY
+                + "\nThong so Nut 3: FOV=" + (int) OverlayView.aimFov
+                + " | Gain=" + String.format("%.2f", OverlayView.aimGain));
+        btnStyle.setText("Kieu ve: " + (OverlayView.minimalMode ? "SIEU NHE (Cham+Gach)" : "KHUNG MANH"));
+        btnAimSpot.setText("Diem ghim (Nut 3): " + (OverlayView.aimY < 0.12f ? "DAU" : "NGUC"));
     }
 }
