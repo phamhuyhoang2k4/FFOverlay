@@ -5,7 +5,6 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.Service;
 import android.content.Intent;
-import android.content.SharedPreferences;
 import android.graphics.PixelFormat;
 import android.os.Build;
 import android.os.IBinder;
@@ -14,20 +13,12 @@ import android.view.WindowManager;
 import java.io.InputStream;
 import java.net.DatagramPacket;
 import java.net.DatagramSocket;
-import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.SocketTimeoutException;
-import java.nio.charset.StandardCharsets;
-import java.util.Locale;
-import java.util.concurrent.atomic.AtomicInteger;
 
 public class OverlayService extends Service {
-    public static final String EXTRA_ESP_ONLY = "esp_only";
-    private static final String PREFS_NAME = "ff_overlay_prefs";
-    private static final String KEY_ESP_ONLY = "esp_only";
     private static final String CHANNEL_ID = "ff_overlay_channel";
-    private static final int UDP_DATA_P = 27015;
-    private static final int UDP_CTRL_P = 27016;
+    private static final int UDP_PORT = 27015;
 
     private static final String STOP_CMD =
             "kill $(cat /data/local/tmp/ff_loop.pid 2>/dev/null) 2>/dev/null; "
@@ -35,47 +26,28 @@ public class OverlayService extends Service {
             + "killall -9 ff_reader 2>/dev/null; "
             + "pkill -9 -f /data/local/tmp/ff_reader 2>/dev/null";
 
+    private static final String START_CMD =
+            STOP_CMD + "; "
+            + "echo $$ > /data/local/tmp/ff_loop.pid; "
+            + "while true; do "
+            + "  if pidof com.dts.freefireth >/dev/null 2>&1; then "
+            + "    /data/local/tmp/ff_reader >/dev/null 2>&1; "
+            + "  fi; "
+            + "  sleep 2; "
+            + "done";
+
     private WindowManager windowManager;
     private OverlayView overlayView;
     private volatile boolean running = false;
     private DatagramSocket socket;
     private Thread udpThread;
-    private final Object procLock = new Object();
-    private final AtomicInteger launchGen = new AtomicInteger(0);
-    private Process readerProcess;
-
-    private static String buildStartCmd(boolean espOnly) {
-        String arg = espOnly ? " --esp-only" : "";
-        return STOP_CMD + "; "
-                + "echo $$ > /data/local/tmp/ff_loop.pid; "
-                + "while true; do "
-                + "  if pidof com.dts.freefireth >/dev/null 2>&1; then "
-                + "    /data/local/tmp/ff_reader" + arg + " >/dev/null 2>&1; "
-                + "  fi; "
-                + "  sleep 2; "
-                + "done";
-    }
-
-    public static void sendConfigToReader() {
-        final String msg = String.format(Locale.US, "CFG,%d,%.0f,%.2f,%.2f,%.0f,%.0f",
-                OverlayView.aimEnabled ? 1 : 0,
-                OverlayView.aimFov,
-                OverlayView.aimGain,
-                OverlayView.aimY,
-                OverlayView.fireX,
-                OverlayView.fireY);
-        new Thread(() -> {
-            try (DatagramSocket s = new DatagramSocket()) {
-                byte[] b = msg.getBytes(StandardCharsets.UTF_8);
-                s.send(new DatagramPacket(b, b.length, InetAddress.getByName("127.0.0.1"), UDP_CTRL_P));
-            } catch (Throwable ignored) {}
-        }, "ff-cfg-sender").start();
-    }
+    private Thread readerThread;
+    private volatile Process readerProcess;
 
     @Override
     public void onCreate() {
         super.onCreate();
-        updateForegroundNotif(true);
+        startForegroundCompat();
 
         windowManager = (WindowManager) getSystemService(WINDOW_SERVICE);
         overlayView = new OverlayView(this);
@@ -107,61 +79,27 @@ public class OverlayService extends Service {
         running = true;
         udpThread = new Thread(this::udpLoop, "ff-udp-receiver");
         udpThread.start();
+
+        readerThread = new Thread(this::startNativeReader, "ff-reader-launcher");
+        readerThread.start();
     }
 
-    @Override
-    public int onStartCommand(Intent intent, int flags, int startId) {
-        SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
-        boolean espOnly;
-        if (intent != null && intent.hasExtra(EXTRA_ESP_ONLY)) {
-            espOnly = intent.getBooleanExtra(EXTRA_ESP_ONLY, true);
-            prefs.edit().putBoolean(KEY_ESP_ONLY, espOnly).apply();
-        } else {
-            espOnly = prefs.getBoolean(KEY_ESP_ONLY, true);
-        }
-
-        OverlayView.aimEnabled = !espOnly;
-        OverlayView.refreshActive();
-        updateForegroundNotif(espOnly);
-        restartNativeReader(espOnly);
-        return START_STICKY;
-    }
-
-    private void restartNativeReader(final boolean espOnly) {
-        final int gen = launchGen.incrementAndGet();
-        synchronized (procLock) {
-            if (readerProcess != null) {
-                readerProcess.destroyForcibly();
-                readerProcess = null;
+    private void startNativeReader() {
+        byte[] drain = new byte[256];
+        try {
+            ProcessBuilder pb = new ProcessBuilder("su", "-c", START_CMD);
+            pb.redirectErrorStream(true);
+            Process p = pb.start();
+            readerProcess = p;
+            InputStream in = p.getInputStream();
+            while (running && in.read(drain) != -1) {
             }
+            p.waitFor();
+        } catch (Throwable ignored) {
         }
-
-        new Thread(() -> {
-            byte[] drain = new byte[256];
-            try {
-                ProcessBuilder pb = new ProcessBuilder("su", "-c", buildStartCmd(espOnly));
-                pb.redirectErrorStream(true);
-                Process p = pb.start();
-                synchronized (procLock) {
-                    if (!running || gen != launchGen.get()) {
-                        p.destroyForcibly();
-                        return;
-                    }
-                    readerProcess = p;
-                }
-                if (!espOnly) {
-                    sendConfigToReader();
-                }
-                InputStream in = p.getInputStream();
-                while (running && gen == launchGen.get() && in.read(drain) != -1) {
-                }
-                p.waitFor();
-            } catch (Throwable ignored) {
-            }
-        }, "ff-reader-launcher-" + gen).start();
     }
 
-    private void updateForegroundNotif(boolean espOnly) {
+    private void startForegroundCompat() {
         try {
             NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
             if (nm != null) {
@@ -169,10 +107,9 @@ public class OverlayService extends Service {
                         CHANNEL_ID, "FFOverlay Service", NotificationManager.IMPORTANCE_LOW);
                 nm.createNotificationChannel(ch);
             }
-            String modeText = espOnly ? "CHI DINH VI (Khong keo tam)" : "Dinh vi + Ghim tam";
             Notification notif = new Notification.Builder(this, CHANNEL_ID)
-                    .setContentTitle("FFOverlay: " + modeText)
-                    .setContentText("UDP:" + UDP_DATA_P)
+                    .setContentTitle("FFOverlay dang chay")
+                    .setContentText("Chi dinh vi (Sieu nhe) | UDP:" + UDP_PORT)
                     .setSmallIcon(android.R.drawable.ic_dialog_info)
                     .build();
             startForeground(1, notif);
@@ -184,7 +121,7 @@ public class OverlayService extends Service {
         try {
             socket = new DatagramSocket(null);
             socket.setReuseAddress(true);
-            socket.bind(new InetSocketAddress("127.0.0.1", UDP_DATA_P));
+            socket.bind(new InetSocketAddress("127.0.0.1", UDP_PORT));
             socket.setSoTimeout(300);
 
             DatagramPacket pkt = new DatagramPacket(buf, buf.length);
@@ -214,7 +151,6 @@ public class OverlayService extends Service {
         float srcW = 1520f;
         float srcH = 720f;
         int count = 0;
-        boolean locking = false;
 
         int pos = 0;
         while (pos < len) {
@@ -227,16 +163,12 @@ public class OverlayService extends Service {
                 if (tag == 'F') {
                     int p1 = findComma(data, pos + 2, lineEnd);
                     int p2 = findComma(data, p1 + 1, lineEnd);
-                    int p3 = findComma(data, p2 + 1, lineEnd);
                     if (p1 < lineEnd && p2 <= lineEnd) {
                         float w = parseFloatFast(data, pos + 2, p1);
                         float h = parseFloatFast(data, p1 + 1, p2);
                         if (w > 100f && h > 100f) {
                             srcW = w;
                             srcH = h;
-                        }
-                        if (p3 < lineEnd) {
-                            locking = parseFloatFast(data, p3 + 1, lineEnd) > 0.5f;
                         }
                     }
                 } else if (tag == 'T' && count < OverlayView.MAX_TARGETS) {
@@ -257,7 +189,7 @@ public class OverlayService extends Service {
             pos = lineEnd + 1;
         }
 
-        view.commitWriteBuffer(srcW, srcH, count, locking);
+        view.commitWriteBuffer(srcW, srcH, count);
     }
 
     private static int findComma(byte[] b, int start, int end) {
@@ -295,16 +227,19 @@ public class OverlayService extends Service {
     }
 
     @Override
+    public int onStartCommand(Intent intent, int flags, int startId) {
+        return START_STICKY;
+    }
+
+    @Override
     public void onDestroy() {
         running = false;
-        launchGen.incrementAndGet();
         if (socket != null) socket.close();
 
-        synchronized (procLock) {
-            if (readerProcess != null) {
-                readerProcess.destroyForcibly();
-                readerProcess = null;
-            }
+        Process proc = readerProcess;
+        readerProcess = null;
+        if (proc != null) {
+            proc.destroyForcibly();
         }
 
         new Thread(() -> {
