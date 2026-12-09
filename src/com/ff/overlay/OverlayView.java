@@ -12,12 +12,6 @@ public class OverlayView extends View {
     public static volatile float offsetX = 0f;
     public static volatile float offsetY = 0f;
     public static volatile boolean minimalMode = true;
-    public static volatile boolean aimEnabled = false; // Mac dinh chi dung dinh vi
-    public static volatile float aimFov = 160f;
-    public static volatile float aimGain = 0.28f;
-    public static volatile float aimY = 0.08f;
-    public static volatile float fireX = 1251f;
-    public static volatile float fireY = 506f;
     private static volatile OverlayView activeInstance = null;
 
     public static final class Target {
@@ -39,7 +33,6 @@ public class OverlayView extends View {
     private final Target[] buf1 = new Target[MAX_TARGETS];
     private volatile int activeBuf = 0;
     private volatile int activeCount = 0;
-    private volatile boolean aimLocking = false;
     private volatile float srcW = 1520f;
     private volatile float srcH = 720f;
     private volatile long lastPacketMs = 0L;
@@ -48,7 +41,6 @@ public class OverlayView extends View {
     private final Paint drawPaint = new Paint();
     private final Paint textPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint centerPaint = new Paint();
-    private final Paint fovPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint hudPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
 
     public OverlayView(Context context) {
@@ -69,10 +61,6 @@ public class OverlayView extends View {
         centerPaint.setStyle(Paint.Style.STROKE);
         centerPaint.setStrokeWidth(1.5f);
 
-        fovPaint.setStyle(Paint.Style.STROKE);
-        fovPaint.setStrokeWidth(1.3f);
-        fovPaint.setColor(0x44FFFFFF);
-
         hudPaint.setColor(0xCC00FF66);
         hudPaint.setTextSize(17f);
     }
@@ -90,11 +78,10 @@ public class OverlayView extends View {
         return (activeBuf == 0) ? buf1 : buf0;
     }
 
-    public void commitWriteBuffer(float w, float h, int count, boolean locking) {
+    public void commitWriteBuffer(float w, float h, int count) {
         this.srcW = w;
         this.srcH = h;
         this.activeCount = (count > MAX_TARGETS) ? MAX_TARGETS : Math.max(0, count);
-        this.aimLocking = aimEnabled && locking;
         this.activeBuf = (activeBuf == 0) ? 1 : 0;
 
         long now = System.currentTimeMillis();
@@ -107,9 +94,8 @@ public class OverlayView extends View {
 
     public void clearIfStale() {
         if (lastPacketMs > 0 && (System.currentTimeMillis() - lastPacketMs) > 600) {
-            if (activeCount != 0 || aimLocking) {
+            if (activeCount != 0) {
                 activeCount = 0;
-                aimLocking = false;
                 postInvalidate();
             }
         }
@@ -125,19 +111,8 @@ public class OverlayView extends View {
             boolean live = (lastPacketMs > 0) && ((System.currentTimeMillis() - lastPacketMs) <= 600);
             int count = live ? activeCount : 0;
 
-            String tag = !live ? "WAIT" : (aimEnabled ? (aimLocking ? "LIVE|LOCK" : "LIVE|AIM") : "LIVE|ESP");
-            hudPaint.setColor(!live ? 0xCCFF9F0A : (aimLocking ? 0xFFFF3B30 : 0xCC00FF66));
-            canvas.drawText(tag, 24f, 28f, hudPaint);
-
-            float cx = vw * 0.5f;
-            float cy = vh * 0.5f;
-            canvas.drawCircle(cx, cy, 3.5f, centerPaint);
-
-            if (aimEnabled) {
-                float sx = (srcW > 1f) ? (vw / srcW) : 1f;
-                fovPaint.setColor(aimLocking ? 0x99FF3B30 : 0x44FFFFFF);
-                canvas.drawCircle(cx, cy, aimFov * sx, fovPaint);
-            }
+            canvas.drawText(live ? "LIVE" : "WAIT", 24f, 28f, hudPaint);
+            canvas.drawCircle(vw * 0.5f, vh * 0.5f, 3.5f, centerPaint);
 
             if (count <= 0) return;
 
