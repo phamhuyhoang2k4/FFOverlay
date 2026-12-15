@@ -7,11 +7,12 @@ import android.view.View;
 
 public class OverlayView extends View {
     public static final int MAX_TARGETS = 16;
-    private static final long MIN_DRAW_MS = 33L;
+    private static final long MIN_DRAW_MS = 30L;
 
     public static volatile float offsetX = 0f;
     public static volatile float offsetY = 0f;
     public static volatile boolean minimalMode = true;
+    public static volatile boolean showHud = true;
     private static volatile OverlayView activeInstance = null;
 
     public static final class Target {
@@ -31,12 +32,18 @@ public class OverlayView extends View {
 
     private final Target[] buf0 = new Target[MAX_TARGETS];
     private final Target[] buf1 = new Target[MAX_TARGETS];
+    // count rieng cho tung buffer: het bi tinh trang count moi + buffer cu (tearing)
+    private final int[] countByBuf = new int[2];
+
     private volatile int activeBuf = 0;
-    private volatile int activeCount = 0;
     private volatile float srcW = 1520f;
     private volatile float srcH = 720f;
     private volatile long lastPacketMs = 0L;
     private long lastInvalidateMs = 0L;
+
+    private int frameCount = 0;
+    private long fpsWindowStart = 0L;
+    private int fps = 0;
 
     private final Paint drawPaint = new Paint();
     private final Paint textPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -52,9 +59,9 @@ public class OverlayView extends View {
             buf1[i] = new Target();
         }
 
-        drawPaint.setStrokeWidth(2.2f);
+        drawPaint.setStrokeWidth(2.4f);
         textPaint.setTextAlign(Paint.Align.CENTER);
-        textPaint.setTextSize(18f);
+        textPaint.setTextSize(17f);
         textPaint.setFakeBoldText(true);
 
         centerPaint.setColor(0x9900FFFF);
@@ -62,12 +69,18 @@ public class OverlayView extends View {
         centerPaint.setStrokeWidth(1.5f);
 
         hudPaint.setColor(0xCC00FF66);
-        hudPaint.setTextSize(17f);
+        hudPaint.setTextSize(15f);
+        hudPaint.setFakeBoldText(true);
     }
 
     public static void refreshActive() {
         OverlayView v = activeInstance;
         if (v != null) v.postInvalidate();
+    }
+
+    public static long lastPacketAt() {
+        OverlayView v = activeInstance;
+        return (v != null) ? v.lastPacketMs : 0L;
     }
 
     public void detachInstance() {
@@ -78,14 +91,17 @@ public class OverlayView extends View {
         return (activeBuf == 0) ? buf1 : buf0;
     }
 
+    /** Ghi xong buffer roi moi flip: 1 buffer luon "sach" cho onDraw doc. */
     public void commitWriteBuffer(float w, float h, int count) {
+        int writeBuf = (activeBuf == 0) ? 1 : 0;
+        countByBuf[writeBuf] = (count > MAX_TARGETS) ? MAX_TARGETS : Math.max(0, count);
         this.srcW = w;
         this.srcH = h;
-        this.activeCount = (count > MAX_TARGETS) ? MAX_TARGETS : Math.max(0, count);
-        this.activeBuf = (activeBuf == 0) ? 1 : 0;
 
         long now = System.currentTimeMillis();
         this.lastPacketMs = now;
+        this.activeBuf = writeBuf;
+
         if (now - lastInvalidateMs >= MIN_DRAW_MS) {
             lastInvalidateMs = now;
             postInvalidate();
@@ -93,9 +109,9 @@ public class OverlayView extends View {
     }
 
     public void clearIfStale() {
-        if (lastPacketMs > 0 && (System.currentTimeMillis() - lastPacketMs) > 600) {
-            if (activeCount != 0) {
-                activeCount = 0;
+        if (lastPacketMs > 0 && (System.currentTimeMillis() - lastPacketMs) > 800) {
+            if (countByBuf[activeBuf] != 0) {
+                countByBuf[activeBuf] = 0;
                 postInvalidate();
             }
         }
@@ -108,10 +124,22 @@ public class OverlayView extends View {
             int vh = getHeight();
             if (vw <= 0 || vh <= 0) return;
 
-            boolean live = (lastPacketMs > 0) && ((System.currentTimeMillis() - lastPacketMs) <= 600);
-            int count = live ? activeCount : 0;
+            long now = System.currentTimeMillis();
+            boolean live = (lastPacketMs > 0) && ((now - lastPacketMs) <= 800);
+            int count = live ? countByBuf[activeBuf] : 0;
 
-            canvas.drawText(live ? "LIVE" : "WAIT", 24f, 28f, hudPaint);
+            if (now - fpsWindowStart >= 1000L) {
+                fps = frameCount;
+                frameCount = 0;
+                fpsWindowStart = now;
+            }
+            frameCount++;
+
+            if (showHud) {
+                hudPaint.setColor(live ? 0xCC00FF66 : 0xCCFF3B30);
+                canvas.drawText((live ? "LIVE " : "WAIT ") + fps + "fps  T:" + count,
+                        20f, 30f, hudPaint);
+            }
             canvas.drawCircle(vw * 0.5f, vh * 0.5f, 3.5f, centerPaint);
 
             if (count <= 0) return;
@@ -135,12 +163,13 @@ public class OverlayView extends View {
                 drawPaint.setColor(color);
                 if (minimal) {
                     drawPaint.setStyle(Paint.Style.FILL);
-                    canvas.drawCircle(hx, hy, 3.5f, drawPaint);
+                    canvas.drawCircle(hx, hy, 3.6f, drawPaint);
                     canvas.drawLine(hx, hy + 4f, hx, fy, drawPaint);
                 } else {
                     float halfW = bh * 0.24f;
                     drawPaint.setStyle(Paint.Style.STROKE);
                     canvas.drawRect(hx - halfW, hy, hx + halfW, fy, drawPaint);
+                    canvas.drawLine(hx - halfW, hy, hx + halfW, hy, drawPaint);
                 }
 
                 int d = t.dist;
@@ -149,7 +178,6 @@ public class OverlayView extends View {
                 textPaint.setColor(color);
                 canvas.drawText(DIST_LABELS[d], hx, hy - 6f, textPaint);
             }
-        } catch (Throwable ignored) {
-        }
+        } catch (Throwable ignored) {}
     }
 }
