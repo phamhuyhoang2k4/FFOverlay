@@ -23,13 +23,14 @@ public class OverlayService extends Service {
     private static final String PID_FILE = "/data/local/tmp/ff.pid";
 
     // Khong dung pidof / killall nua: Android 9-10 toybox co the khong co -> loop chet im
-    private static final String STOP_CMD =
-            "P=$(cat " + PID_FILE + " 2>/dev/null); "
-            + "[ -n \"$P\" ] && kill $P 2>/dev/null; "
-            + "rm -f " + PID_FILE + "; "
-            + "for d in /proc/[0-9]*; do "
-            + "  c=$(cat $d/cmdline 2>/dev/null); "
-            + "  case \"$c\" in *ff_reader*) kill -9 ${d#/proc/} 2>/dev/null;; esac; "
+    private static final String START_CMD =
+            STOP_CMD + "; "
+            + "echo $$ > /data/local/tmp/ff_loop.pid; "
+            + "while true; do "
+            + "  if pidof com.garena.ffvn >/dev/null 2>&1 || pidof com.dts.freefireth >/dev/null 2>&1; then "
+            + "    /data/local/tmp/ff_reader >/dev/null 2>&1; "
+            + "  fi; "
+            + "  sleep 2; "
             + "done";
 
     // --auto: binary tu cho game, game tat thi ve trang thai cho, khong exit
