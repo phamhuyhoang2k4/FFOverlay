@@ -19,24 +19,22 @@ import java.net.SocketTimeoutException;
 public class OverlayService extends Service {
     private static final String CHANNEL_ID = "ff_overlay_channel";
     private static final int UDP_PORT = 27015;
-    private static final String BIN = "/data/local/tmp/ff_reader";
-    private static final String PID_FILE = "/data/local/tmp/ff.pid";
 
-    // Khong dung pidof / killall nua: Android 9-10 toybox co the khong co -> loop chet im
+    private static final String STOP_CMD =
+            "kill $(cat /data/local/tmp/ff_loop.pid 2>/dev/null) 2>/dev/null; "
+            + "rm -f /data/local/tmp/ff_loop.pid; "
+            + "killall -9 ff_reader 2>/dev/null; "
+            + "pkill -9 -f /data/local/tmp/ff_reader 2>/dev/null";
+
     private static final String START_CMD =
             STOP_CMD + "; "
             + "echo $$ > /data/local/tmp/ff_loop.pid; "
             + "while true; do "
-            + "  if pidof com.garena.ffvn >/dev/null 2>&1 || pidof com.dts.freefireth >/dev/null 2>&1; then "
+            + "  if pidof com.dts.freefireth >/dev/null 2>&1; then "
             + "    /data/local/tmp/ff_reader >/dev/null 2>&1; "
             + "  fi; "
             + "  sleep 2; "
             + "done";
-
-    // --auto: binary tu cho game, game tat thi ve trang thai cho, khong exit
-    private static final String START_CMD =
-            STOP_CMD + "; "
-            + "( " + BIN + " --auto --w 1520 --h 720 >/dev/null 2>&1 & echo $! > " + PID_FILE + " )";
 
     private WindowManager windowManager;
     private OverlayView overlayView;
@@ -44,7 +42,6 @@ public class OverlayService extends Service {
     private DatagramSocket socket;
     private Thread udpThread;
     private Thread readerThread;
-    private Thread watchdogThread;
     private volatile Process readerProcess;
 
     @Override
@@ -85,38 +82,20 @@ public class OverlayService extends Service {
 
         readerThread = new Thread(this::startNativeReader, "ff-reader-launcher");
         readerThread.start();
-
-        watchdogThread = new Thread(this::watchdog, "ff-watchdog");
-        watchdogThread.start();
     }
 
     private void startNativeReader() {
+        byte[] drain = new byte[256];
         try {
             ProcessBuilder pb = new ProcessBuilder("su", "-c", START_CMD);
             pb.redirectErrorStream(true);
             Process p = pb.start();
             readerProcess = p;
             InputStream in = p.getInputStream();
-            byte[] drain = new byte[256];
             while (running && in.read(drain) != -1) {
             }
             p.waitFor();
         } catch (Throwable ignored) {
-        }
-    }
-
-    /** Neu qua 9s khong co goi tin nao (reader chet) thi bat lai. */
-    private void watchdog() {
-        while (running) {
-            try {
-                Thread.sleep(6000);
-            } catch (InterruptedException e) {
-                return;
-            }
-            if (!running) return;
-            long last = OverlayView.lastPacketAt();
-            boolean stale = (last == 0L) || (System.currentTimeMillis() - last > 9000);
-            if (stale) startNativeReader();
         }
     }
 
