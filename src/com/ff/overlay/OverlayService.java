@@ -30,7 +30,7 @@ public class OverlayService extends Service {
             STOP_CMD + "; "
             + "echo $$ > /data/local/tmp/ff_loop.pid; "
             + "while true; do "
-            + "  if pidof com.dts.freefireth >/dev/null 2>&1; then "
+            + "  if pidof com.garena.ffvn >/dev/null 2>&1 || pidof com.dts.freefireth >/dev/null 2>&1; then "
             + "    /data/local/tmp/ff_reader >/dev/null 2>&1; "
             + "  fi; "
             + "  sleep 2; "
